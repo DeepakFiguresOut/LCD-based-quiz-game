@@ -32,6 +32,7 @@
 
 // ── Game configuration ───────────────────────────────────────
 #define QUESTIONS_PER_GAME  10
+#define QUESTIONS_IN_BANK   50
 #define NUM_CATEGORIES       5
 #define NUM_DIFFICULTIES     3
 
@@ -56,7 +57,7 @@ struct GameState {
   uint8_t difficulty     = 0;    // 0=Easy 1=Medium 2=Hard
   uint8_t currentQ       = 0;    // index into shuffled question list
   uint8_t score          = 0;
-  uint8_t questionOrder[QUESTIONS_PER_GAME]; // shuffled indices
+  uint8_t questionOrder[QUESTIONS_IN_BANK]; // shuffled indices
   int8_t  menuCursor     = 0;    // for category/difficulty menus
   uint8_t menuMax        = 0;    // max cursor position for current menu
   uint32_t questionStart = 0;    // millis() when question was shown
