@@ -14,6 +14,13 @@ inline void buttons_init() {
     pinMode(BTN_PINS[i], INPUT_PULLUP);
   }
 }
+inline void btn_flush() {
+  delay(200);
+  // Drain any edges that fired during the delay
+  for (int i = 0; i < 4; i++) {
+    _btn_last_state[i] = (digitalRead(BTN_PINS[i]) == LOW);
+  }
+}
 
 // Returns true on the falling edge (button just pressed), with debounce.
 // idx: 0=UP, 1=DOWN, 2=SELECT, 3=BACK

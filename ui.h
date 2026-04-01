@@ -189,6 +189,8 @@ void screen_welcome() {
 
   leds_off();
   g_state.screen = SCREEN_CATEGORY;
+  btn_flush();          // ← add this
+
   screen_category();
 }
 
@@ -258,6 +260,8 @@ void handle_category_screen() {
   if (btn_select()) {
     g_state.category = g_state.menuCursor;
     g_state.screen   = SCREEN_DIFFICULTY;
+    btn_flush();        // ← add this
+
     screen_difficulty();
   }
 }
@@ -341,6 +345,7 @@ void handle_difficulty_screen() {
     g_state.currentQ   = 0;
     shuffle_questions(g_state.questionOrder, QUESTIONS_PER_GAME);
     g_state.screen     = SCREEN_QUESTION;
+    btn_flush();
     screen_question();
   }
 }
@@ -354,51 +359,73 @@ void screen_question() {
   uint8_t qi = g_state.questionOrder[g_state.currentQ];
   const Question* q = get_question(g_state.category, g_state.difficulty, qi);
 
-  // Status bar
   uint8_t maxScore = MAX_SCORE_PER_GAME[g_state.difficulty];
   draw_status_bar(g_state.currentQ + 1, QUESTIONS_PER_GAME,
-                  g_state.score, maxScore,
-                  QUESTION_TIMEOUT_MS);
+                  g_state.score, maxScore, QUESTION_TIMEOUT_MS);
 
-  // Question text box
-  tft.fillRoundRect(4, 32, SCR_W - 8, 80, 6, 0x1082);
-  tft.drawRoundRect(4, 32, SCR_W - 8, 80, 6, C_ACCENT);
-  tft.setTextFont(2);
+  // ── Question text box  y=30, h=90 ────────────────────────────
+  tft.fillRoundRect(4, 30, SCR_W - 8, 90, 6, 0x1082);
+  tft.drawRoundRect(4, 30, SCR_W - 8, 90, 6, C_ACCENT);
+
+  // Measure question text — use font 4 if it fits in one line,
+  // else drop to font 2 so word-wrap doesn't escape the box.
+  tft.setTextFont(4);
+  int qBoxW = SCR_W - 28;   // 10px pad each side + 4px border
+  if (tft.textWidth(q->text) > qBoxW) {
+    tft.setTextFont(2);     // smaller → wrap stays inside box
+  }
   tft.setTextColor(C_WHITE, 0x1082);
-  // Word-wrap the question (max ~45 chars/line at font 2)
-  tft.setCursor(10, 38);
   tft.setTextWrap(true);
+  // Right-margin guard: TFT_eSPI wraps when cursor x >= SCR_W,
+  // so we must set the viewport width. Use setViewport to clip.
+  tft.setViewport(10, 36, SCR_W - 20, 84);   // x, y, w, h inside box
+  tft.setCursor(0, 0);
   tft.print(q->text);
+  tft.resetViewport();
   tft.setTextWrap(false);
 
-  // 4 option buttons  (2 × 2 grid)
-  static const char* labels[4] = {"A","B","C","D"};
-  int bw = (SCR_W - 16) / 2;
-  int bh = 50;
+  // ── 4 option buttons  2×2 grid ───────────────────────────────
+  static const char* labels[4] = {"A", "B", "C", "D"};
+  int bw     = (SCR_W - 16) / 2;  // 232px
+  int bh     = 72;
+  int startY = 128;
+  int badgeR = 13;
+  int badgeX = 18;                 // circle centre offset from box left
+  int textX  = 38;                 // text start offset from box left
+  int optW   = bw - textX - 6;    // available width for option text
+
   for (int i = 0; i < 4; i++) {
     int col = i % 2;
     int row = i / 2;
-    int x = 4  + col * (bw + 8);
-    int y = 120 + row * (bh + 8);
+    int x   = 4      + col * (bw + 8);
+    int y   = startY + row * (bh + 8);
 
     tft.fillRoundRect(x, y, bw, bh, 6, C_DGREY);
     tft.drawRoundRect(x, y, bw, bh, 6, C_ACCENT);
 
-    // Option letter badge
-    tft.fillCircle(x + 16, y + bh / 2, 11, C_ACCENT);
+    // Letter badge
+    tft.fillCircle(x + badgeX, y + bh / 2, badgeR, C_ACCENT);
     tft.setTextFont(2);
     tft.setTextColor(C_BG, C_ACCENT);
-    tft.setCursor(x + 11, y + bh / 2 - 7);
+    tft.setCursor(x + badgeX - 5, y + bh / 2 - 8);
     tft.print(labels[i]);
 
-    // Option text
-    tft.setTextFont(2);
+    // ── Auto-size option text ─────────────────────────────────
+    // Try font 4 first (~26px). If text width exceeds the
+    // available space, fall back to font 2 (~16px).
+    tft.setTextFont(4);
+    bool useLarge = (tft.textWidth(q->opts[i]) <= optW);
+    if (!useLarge) tft.setTextFont(2);
+
+    uint8_t fontH = useLarge ? 26 : 16;
     tft.setTextColor(C_WHITE, C_DGREY);
-    tft.setCursor(x + 32, y + bh / 2 - 7);
-    // truncate if needed
-    char buf[36];
-    strncpy(buf, q->opts[i], 35); buf[35] = '\0';
-    tft.print(buf);
+
+    // Use viewport so any edge-case overflow is hard-clipped
+    tft.setViewport(x + textX, y + bh / 2 - fontH / 2,
+                    optW, fontH + 4);
+    tft.setCursor(0, 0);
+    tft.print(q->opts[i]);
+    tft.resetViewport();
   }
 
   // Hint
@@ -416,11 +443,11 @@ void screen_question() {
 // ─────────────────────────────────────────────────────────────
 static void highlight_option(uint8_t idx, uint16_t color) {
   int bw = (SCR_W - 16) / 2;
-  int bh = 50;
+  int bh = 72;                  // ← match new height
   int col = idx % 2;
   int row = idx / 2;
   int x = 4   + col * (bw + 8);
-  int y = 120 + row * (bh + 8);
+  int y = 128 + row * (bh + 8); // ← match new startY
   tft.drawRoundRect(x,   y,   bw,   bh, 6, color);
   tft.drawRoundRect(x+1, y+1, bw-2, bh-2, 5, color);
 }
@@ -538,11 +565,27 @@ void handle_question_screen() {
   draw_centred("GAME OVER", 8, 4, C_BG);
 
   // Big score
-  char scoreBuf[24];
-  snprintf(scoreBuf, sizeof(scoreBuf), "%d / %d", g_state.score, maxScore);
-  tft.setTextFont(7);
-  uint16_t scColor = (pct >= 70) ? C_CORRECT : (pct >= 40) ? C_GOLD : C_WRONG;
-  draw_centred(scoreBuf, 55, 7, scColor);
+  // char scoreBuf[24];
+  // snprintf(scoreBuf, sizeof(scoreBuf), "%d / %d", g_state.score, maxScore);
+  // tft.setTextFont(7);
+  // uint16_t scColor = (pct >= 70) ? C_CORRECT : (pct >= 40) ? C_GOLD : C_WRONG;
+  // draw_centred(scoreBuf, 55, 7, scColor);
+    char scoreBuf[24];
+    snprintf(scoreBuf, sizeof(scoreBuf), "%d / %d", g_state.score, maxScore);
+    
+    // Font 4 at size 3 is roughly the same height as Font 7 but has all characters
+    tft.setTextFont(4);
+    tft.setTextSize(3); 
+    
+    uint16_t scColor = (pct >= 70) ? C_CORRECT : (pct >= 40) ? C_GOLD : C_WRONG;
+  
+  // Calculate width manually for draw_centred because of the new text size
+  int16_t scoreWidth = tft.textWidth(scoreBuf);
+  tft.setTextColor(scColor, C_BG);
+  tft.setCursor((SCR_W - scoreWidth) / 2, 55);
+  tft.print(scoreBuf);
+  
+  tft.setTextSize(1);
 
   // Grade message
   const char* msg;
@@ -605,6 +648,7 @@ void handle_result_screen() {
   }
   // Auto-restart after 10 s
   if (millis() - g_state.feedbackStart >= SCORE_DISPLAY_MS) {
+    btn_flush();
     g_state.screen = SCREEN_WELCOME;
     screen_welcome();
   }
